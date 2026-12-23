@@ -676,19 +676,20 @@ fn database_node(
                     },
                 );
                 if response.clicked() {
-                    actions.push(Action::Select(target));
+                    actions.push(Action::Select(target.clone()));
                 }
-                if !entry.saved.read_only {
-                    response.context_menu(|ui| {
-                        if ui.button("Drop collection…").clicked() {
-                            actions.push(Action::Drop {
-                                connection,
-                                database: name.clone(),
-                                collection: Some(collection.name.clone()),
-                            });
-                        }
-                    });
-                }
+                response.context_menu(|ui| {
+                    if ui.button("Open in new tab").clicked() {
+                        actions.push(Action::OpenInNewTab(target));
+                    }
+                    if !entry.saved.read_only && ui.button("Drop collection…").clicked() {
+                        actions.push(Action::Drop {
+                            connection,
+                            database: name.clone(),
+                            collection: Some(collection.name.clone()),
+                        });
+                    }
+                });
             }
         }
     }

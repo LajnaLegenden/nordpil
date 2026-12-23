@@ -352,14 +352,14 @@ impl NordpilApp {
             {
                 self.backend.cancel(request);
             }
-            if let Some(text) = tab.shell.draft_to_save(true) {
+            if let Some(text) = tab.script_to_save(true) {
                 self.backend.send(Command::SaveDraft {
                     namespace: tab.namespace(),
                     text,
                 });
             }
             tab.aggregate.close(&mut self.backend);
-            if let Some(pipeline) = tab.aggregate.draft_to_save(true) {
+            if let Some(pipeline) = tab.pipeline_to_save(true) {
                 self.backend.send(Command::SavePipelineDraft {
                     namespace: tab.namespace(),
                     pipeline: Box::new(pipeline),
@@ -397,6 +397,10 @@ impl NordpilApp {
         self.next_tab_id += 1;
         let mut tab = CollectionTab::new(self.next_tab_id, target);
         tab.panel = self.settings.last_panel;
+        tab.saves_drafts = !self
+            .tabs
+            .iter()
+            .any(|other| other.saves_drafts && other.target == tab.target);
         setup(&mut tab);
         self.backend.send(Command::LoadQueries(tab.namespace()));
         self.backend.send(Command::LoadScripts(tab.namespace()));
@@ -710,6 +714,28 @@ impl NordpilApp {
             tab.view = closed.view;
             tab.page_size = closed.page_size;
         });
+    }
+
+    /// Opens a copy of the tab to its right. The copy starts with the tab's
+    /// script and pipeline but never saves its own.
+    fn duplicate_tab(&mut self, index: usize) {
+        let source = &self.tabs[index];
+        let copy = ClosedTab::of(source);
+        let script = source.shell.loaded.then(|| source.shell.text.clone());
+        let pipeline = source.aggregate.loaded.then(|| source.aggregate.text());
+        self.restore_tab(copy);
+        let Some(mut tab) = self.tabs.pop() else {
+            return;
+        };
+        tab.saves_drafts = false;
+        if script.is_some() {
+            tab.shell.load_draft(script, &tab.target.collection);
+        }
+        if pipeline.is_some() {
+            tab.aggregate.load_draft(pipeline, &mut self.backend);
+        }
+        self.tabs.insert(index + 1, tab);
+        self.active_tab = Some(index + 1);
     }
 
     fn tab_action(&mut self, index: usize, action: TabAction) {
@@ -1406,7 +1432,7 @@ impl NordpilApp {
             if tab.aggregate.draft_pending() {
                 ctx.request_repaint_after(crate::shell::DRAFT_DELAY);
             }
-            if let Some(pipeline) = tab.aggregate.draft_to_save(false) {
+            if let Some(pipeline) = tab.pipeline_to_save(false) {
                 self.backend.send(Command::SavePipelineDraft {
                     namespace,
                     pipeline: Box::new(pipeline),
@@ -1517,7 +1543,7 @@ impl NordpilApp {
             if shell.edited_at.is_some() {
                 ctx.request_repaint_after(crate::shell::DRAFT_DELAY);
             }
-            if let Some(text) = shell.draft_to_save(false) {
+            if let Some(text) = self.tabs[index].script_to_save(false) {
                 let namespace = self.tabs[index].namespace();
                 self.backend.send(Command::SaveDraft { namespace, text });
             }
@@ -2268,6 +2294,10 @@ impl NordpilApp {
                 });
             }
             Action::Select(selection) => self.open_tab(selection),
+            Action::OpenInNewTab(selection) => {
+                self.record_recent(&selection);
+                self.push_tab(selection, String::new());
+            }
             Action::CreateCollection {
                 connection,
                 database,
@@ -2636,9 +2666,14 @@ impl NordpilApp {
         let titles: Vec<chrome::TabTitle> = self
             .tabs
             .iter()
-            .map(|tab| chrome::TabTitle {
+            .enumerate()
+            .map(|(index, tab)| chrome::TabTitle {
                 database: tab.target.database.clone(),
                 collection: tab.target.collection.clone(),
+                number: self.tabs[..=index]
+                    .iter()
+                    .filter(|other| other.target == tab.target)
+                    .count(),
                 color: self
                     .entry(tab.target.connection)
                     .and_then(|entry| entry.saved.color)
@@ -2667,6 +2702,7 @@ impl NordpilApp {
             .inner;
         match bar {
             Some(chrome::TabEvent::Select(index)) => self.active_tab = Some(index),
+            Some(chrome::TabEvent::Duplicate(index)) => self.duplicate_tab(index),
             Some(chrome::TabEvent::Close(index)) => {
                 self.close_tab(index);
                 return;
@@ -3298,13 +3334,13 @@ impl NordpilApp {
     /// across a restart.
     fn lock_now(&mut self, ctx: &egui::Context, reason: Reason) {
         for tab in &mut self.tabs {
-            if let Some(text) = tab.shell.draft_to_save(true) {
+            if let Some(text) = tab.script_to_save(true) {
                 self.backend.send(Command::SaveDraft {
                     namespace: tab.namespace(),
                     text,
                 });
             }
-            if let Some(pipeline) = tab.aggregate.draft_to_save(true) {
+            if let Some(pipeline) = tab.pipeline_to_save(true) {
                 self.backend.send(Command::SavePipelineDraft {
                     namespace: tab.namespace(),
                     pipeline: Box::new(pipeline),
@@ -4072,6 +4108,52 @@ mod tests {
         assert_eq!(tab.view, View::Table);
         assert_eq!(tab.page_size, 50);
         assert_eq!(tab.panel, Panel::Indexes);
+    }
+
+    #[test]
+    fn duplicating_a_tab_copies_its_query_next_to_it() {
+        let mut harness = two_tabs_harness();
+        let tab = &mut harness.state_mut().tabs[0];
+        tab.inputs.filter = "{ total: 5 }".to_owned();
+        tab.view = View::Table;
+        tab.page_size = 50;
+        harness.run();
+
+        harness.get_by_label("shop.orders").click_secondary();
+        harness.run();
+        harness.get_by_label("Duplicate tab").click();
+        harness.run();
+
+        let app = harness.state();
+        let collections: Vec<&str> = app
+            .tabs
+            .iter()
+            .map(|tab| tab.target.collection.as_str())
+            .collect();
+        assert_eq!(collections, ["orders", "orders", "customers"]);
+        assert_eq!(app.active_tab, Some(1));
+        assert_eq!(app.tabs[1].inputs.filter, "{ total: 5 }");
+        assert_eq!(app.tabs[1].view, View::Table);
+        assert_eq!(app.tabs[1].page_size, 50);
+        assert!(harness.query_by_label("shop.orders (2)").is_some());
+    }
+
+    #[test]
+    fn a_duplicate_never_saves_its_script() {
+        let mut harness = lookup_harness(&["orders"], bson::doc! { "_id": 1 });
+        let app = harness.state_mut();
+        app.tabs[0].shell.load_draft(None, "orders");
+        app.tabs[0].shell.text = "db.orders.count()".to_owned();
+        app.duplicate_tab(0);
+        assert_eq!(app.tabs[1].shell.text, "db.orders.count()");
+
+        app.tabs[1].shell.text = "db.orders.distinct('total')".to_owned();
+        assert_eq!(
+            app.tabs[0].script_to_save(true).as_deref(),
+            Some("db.orders.count()")
+        );
+        app.close_tab(0);
+        assert_eq!(app.tabs[0].script_to_save(true), None);
     }
 
     #[test]

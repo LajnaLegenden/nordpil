@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use bson::{Bson, Document};
 use eframe::egui;
-use nordpil_backend::{FindQuery, IndexInfo, Namespace, PREVIEW_BYTES, RequestId, SavedQuery};
+use nordpil_backend::{
+    FindQuery, IndexInfo, Namespace, PREVIEW_BYTES, PipelineText, RequestId, SavedQuery,
+};
 use nordpil_query::{FieldHint, Preview, ValueHint};
 
 use crate::aggregate::AggregateState;
@@ -108,6 +110,9 @@ pub struct CollectionTab {
     pub aggregate: AggregateState,
     /// The last Ask AI request, offered again next time.
     pub ai_prompt: String,
+    /// Drafts are kept per collection, so only the first of its tabs saves
+    /// its shell script and pipeline.
+    pub saves_drafts: bool,
 }
 
 impl CollectionTab {
@@ -148,6 +153,7 @@ impl CollectionTab {
             shell: ShellState::new(id),
             aggregate: AggregateState::new(id),
             ai_prompt: String::new(),
+            saves_drafts: true,
         }
     }
 
@@ -157,6 +163,18 @@ impl CollectionTab {
             database: self.target.database.clone(),
             collection: self.target.collection.clone(),
         }
+    }
+
+    /// The shell script to save now, if any.
+    pub fn script_to_save(&mut self, now: bool) -> Option<String> {
+        self.shell.draft_to_save(now).filter(|_| self.saves_drafts)
+    }
+
+    /// The pipeline to save now, if any.
+    pub fn pipeline_to_save(&mut self, now: bool) -> Option<PipelineText> {
+        self.aggregate
+            .draft_to_save(now)
+            .filter(|_| self.saves_drafts)
     }
 
     /// Fills in a saved query, opening the options when it uses any.

@@ -117,6 +117,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> Response {
 
 pub enum TabEvent {
     Select(usize),
+    Duplicate(usize),
     Close(usize),
 }
 
@@ -125,6 +126,8 @@ pub enum TabEvent {
 pub struct TabTitle {
     pub database: String,
     pub collection: String,
+    /// Which of the collection's tabs this is, from 1.
+    pub number: usize,
     /// The connection's color, if it has one.
     pub color: Option<Color32>,
 }
@@ -154,11 +157,17 @@ pub fn tab_bar(ui: &mut Ui, titles: &[TabTitle], active: Option<usize>) -> Optio
                     let TabTitle {
                         database,
                         collection,
+                        number,
                         color,
                     } = title;
+                    let suffix = if *number > 1 {
+                        format!(" ({number})")
+                    } else {
+                        String::new()
+                    };
                     let selected = active == Some(index);
                     let font = FontId::proportional(14.0);
-                    let label = format!("{database}.{collection}");
+                    let label = format!("{database}.{collection}{suffix}");
                     let text_width = ui.fonts_mut(|fonts| {
                         fonts
                             .layout_no_wrap(label.clone(), font.clone(), palette.text)
@@ -225,6 +234,11 @@ pub fn tab_bar(ui: &mut Ui, titles: &[TabTitle], active: Option<usize>) -> Optio
                             },
                         ),
                     );
+                    job.append(
+                        &suffix,
+                        0.0,
+                        egui::TextFormat::simple(font.clone(), palette.subtle),
+                    );
                     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
                     painter.galley(
                         pos2(tab.left() + 36.0, y - galley.size().y / 2.0),
@@ -239,6 +253,11 @@ pub fn tab_bar(ui: &mut Ui, titles: &[TabTitle], active: Option<usize>) -> Optio
                     if response.middle_clicked() {
                         event = Some(TabEvent::Close(index));
                     }
+                    response.context_menu(|ui| {
+                        if ui.button("Duplicate tab").clicked() {
+                            event = Some(TabEvent::Duplicate(index));
+                        }
+                    });
                     let close_rect =
                         Rect::from_center_size(pos2(tab.right() - 17.0, y), vec2(22.0, 22.0));
                     let close = ui
