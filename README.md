@@ -79,7 +79,10 @@ when idle, against roughly 1 GB for Compass.
   Shell and Aggregation, Ctrl+R reruns the query or pipeline, Ctrl+I asks AI, Ctrl+Shift+L
   locks nordpil and Ctrl+, opens the settings. On macOS the keys use
   ⌘ and the same commands sit in the menu bar; panels take ⌥⌘1–4, since Option+digit types
-  a character there. Tabs carry their connection's color.
+  a character there.
+- **Tabs**: right-click a tab to duplicate it with its query, or a collection in the
+  sidebar to open it in a new tab. The shell script and pipeline are kept per collection:
+  only its first tab saves them. Tabs carry their connection's color.
 
 | Go to collection (Ctrl+K) | Values from the results |
 | --- | --- |

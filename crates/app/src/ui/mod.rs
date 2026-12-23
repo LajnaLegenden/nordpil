@@ -50,6 +50,8 @@ pub enum Action {
         database: String,
     },
     Select(Selection),
+    /// Opens another tab even when the collection has one.
+    OpenInNewTab(Selection),
     /// Opens the create dialog. Without a database, the dialog asks for one.
     CreateCollection {
         connection: Uuid,
